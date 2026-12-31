@@ -140,6 +140,59 @@ expiry. The settings page now shows **Reconnect needed** with the last error.
 4. Lark error codes: 20037 means the refresh token expired, 20064 revoked, 20073 already used,
    20010 the user lost app permission. Every one of them needs a Reconnect.
 
+### Junk signups / vulnerability scanners
+**What it looks like:** many `USER` accounts named `pHqghUme` (Acunetix's test name) with emails like
+`'.print(md5(31337)).'`, `|echo ...` or `bxss.me/...` (Dec 2026 incident). These are automated probes
+for command injection, PHP injection and XSS. FormOS has no shell, `eval` or raw-SQL sinks, so those
+payloads can't execute.
+
+**Defences in code** (`lib/auth/signup-validation.ts`, `app/(auth)/actions.ts`):
+- Strict server-side email format and name checks. Names can't contain markup, braces or links.
+- A hidden honeypot field (`formos_hp_check`). Bots that fill it see "Account created", but nothing is
+  created.
+- 5 signup attempts per IP per hour (in-memory, so it resets on deploy).
+- Every value placed in an HTML email is escaped (`lib/email/templates.ts`).
+
+**If it happens again:**
+1. Find the attacker's IP: `docker compose logs formos | grep "formos:security"`, or Caddy's access
+   log.
+2. Block the IP in the Caddyfile, then reload Caddy:
+   ```
+   @blocked remote_ip 203.0.113.7
+   respond @blocked 403
+   ```
+   If Cloudflare sits in front, block it there instead (Security → WAF → Tools → IP Access Rules),
+   because Caddy only sees Cloudflare's IPs.
+3. Remove the junk accounts in the Supabase SQL editor. Run the SELECT, check every row, then run the
+   DELETE:
+
+```sql
+-- FormOS: junk signups from the Dec 2026 scanner attack.
+-- Run the SELECT first, check every row, then run the DELETE in the same transaction.
+-- A junk account = invalid email OR the scanner's test name, AND no forms,
+-- no workspace content, no subscription, not a Super Admin.
+BEGIN;
+
+CREATE TEMP TABLE junk_users ON COMMIT DROP AS
+SELECT u.id, u.email, u."firstName", u."createdAt"
+FROM "User" u
+WHERE (
+    u.email !~* '^[a-z0-9.!#$%&''*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z]{2,63}$'
+    OR u."firstName" = 'pHqghUme'
+    OR u."lastName" = 'pHqghUme'
+  )
+  AND u.role <> 'SUPER_ADMIN'
+  AND NOT EXISTS (SELECT 1 FROM "Form" f WHERE f."ownerId" = u.id)
+  AND NOT EXISTS (SELECT 1 FROM "UserSubscription" s WHERE s."userId" = u.id AND s."stripeSubscriptionId" IS NOT NULL);
+
+SELECT count(*) AS junk_count FROM junk_users;
+SELECT * FROM junk_users ORDER BY "createdAt";
+
+-- When the list above is right, run these two lines. Otherwise run ROLLBACK;
+DELETE FROM "User" WHERE id IN (SELECT id FROM junk_users);
+COMMIT;
+```
+
 ### Look at the running app (SSH)
 ```bash
 cd /opt/FormOs

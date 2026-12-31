@@ -122,10 +122,10 @@ export async function sendLoginVerificationCode(input: {
           "If you did not try to sign in, you can ignore this email.",
         ].join("\n"),
         html: [
-          `<p>${userName ? `Hi ${userName},` : "Hi,"}</p>`,
+          userName ? "<p>Hi {{userName}},</p>" : "<p>Hi,</p>",
           "<p>Your FormOS login code is:</p>",
-          `<p style="font-size:28px;font-weight:700;letter-spacing:8px;">${input.code}</p>`,
-          `<p>This code expires in ${input.expiresInMinutes} minutes.</p>`,
+          '<p style="font-size:28px;font-weight:700;letter-spacing:8px;">{{loginCode}}</p>',
+          "<p>This code expires in {{expiresInMinutes}} minutes.</p>",
           "<p>If you did not try to sign in, you can ignore this email.</p>",
         ].join(""),
       },

@@ -12,6 +12,7 @@ import { hashPassword } from "@/lib/auth/password";
 import { createTemplateFormForOwner } from "@/lib/forms/templates/apply-template";
 import { sendSignupNotification } from "@/lib/notifications/auth-notifications";
 import { prisma } from "@/lib/prisma";
+import { validateSignupName } from "@/lib/auth/signup-validation";
 
 function redirectWithError(token: string, message: string): never {
   redirect(
@@ -19,9 +20,6 @@ function redirectWithError(token: string, message: string): never {
   );
 }
 
-function safeName(value: FormDataEntryValue | null) {
-  return String(value ?? "").trim().slice(0, 120);
-}
 
 function safeTemplateSlug(value: unknown) {
   const slug = String(value ?? "").trim();
@@ -31,12 +29,21 @@ function safeTemplateSlug(value: unknown) {
 
 export async function completeSignupAction(formData: FormData) {
   const rawToken = String(formData.get("token") ?? "").trim();
-  const firstName = safeName(formData.get("firstName"));
-  const lastName = safeName(formData.get("lastName"));
+  const firstNameInput = validateSignupName(formData.get("firstName"));
+  const lastNameInput = validateSignupName(formData.get("lastName"));
+  const firstName = firstNameInput.name;
+  const lastName = lastNameInput.name;
   const password = String(formData.get("password") ?? "");
 
   if (!rawToken) {
     redirect("/login?error=Signup completion token is missing.");
+  }
+
+  if (!firstNameInput.ok || !lastNameInput.ok) {
+    redirectWithError(
+      rawToken,
+      "Names can only contain letters, spaces and basic punctuation.",
+    );
   }
 
   if (password.length < 8) {

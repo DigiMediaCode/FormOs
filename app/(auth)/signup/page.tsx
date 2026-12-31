@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { CircleAlert, ShieldCheck, UserPlus } from "lucide-react";
 import { signupAction } from "@/app/(auth)/actions";
+import { SIGNUP_HONEYPOT_FIELD } from "@/lib/auth/signup-validation";
 import { OAuthLoginButtons } from "@/components/ui/oauth-login-buttons";
 import { PlatformBrand } from "@/components/ui/platform-brand";
 import { PendingLink } from "@/components/ui/pending-link";
@@ -123,6 +124,13 @@ export default async function SignupPage({ searchParams }: SignupPageProps) {
           </div>
 
           <form action={signupAction} className="grid gap-4">
+            {/* Honeypot: hidden from people, filled in by bots. */}
+            <div aria-hidden="true" className="absolute -left-[10000px] h-px w-px overflow-hidden">
+              <label>
+                Leave this field empty
+                <input autoComplete="off" name={SIGNUP_HONEYPOT_FIELD} tabIndex={-1} type="text" />
+              </label>
+            </div>
             {templateParam ? (
               <input name="template" type="hidden" value={templateParam} />
             ) : null}

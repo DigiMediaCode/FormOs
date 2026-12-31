@@ -25,8 +25,8 @@ export async function sendWorkspaceInviteNotification(input: {
         "This invite expires in 7 days.",
       ].join("\n"),
       html: `
-        <p>You have been invited to join <strong>${input.workspaceName}</strong> on FormOS.</p>
-        <p><a href="${input.inviteUrl}">Accept Invite</a></p>
+        <p>You have been invited to join <strong>{{workspaceName}}</strong> on FormOS.</p>
+        <p><a href="{{inviteUrl}}">Accept Invite</a></p>
         <p>This invite expires in 7 days.</p>
       `,
     },
