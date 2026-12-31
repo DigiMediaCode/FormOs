@@ -144,3 +144,94 @@ export async function deleteUserAction(userId: string) {
   revalidatePath(ADMIN_USERS_PATH);
   redirectWith("success", "User deleted.");
 }
+
+const BULK_DELETE_MAX = 500;
+
+// Same safety rules as deleteUserAction, applied per user: never the acting
+// admin, never a Super Admin, never anyone with forms or active billing.
+export async function bulkDeleteUsersAction(formData: FormData) {
+  let deletedCount = 0;
+  let skippedCount = 0;
+
+  try {
+    const admin = await requireSuperAdmin();
+    const userIds = Array.from(
+      new Set(
+        formData
+          .getAll("userIds")
+          .map((value) => String(value).trim())
+          .filter(Boolean),
+      ),
+    );
+
+    if (userIds.length === 0) {
+      throw new Error("Select at least one user to delete.");
+    }
+
+    if (userIds.length > BULK_DELETE_MAX) {
+      throw new Error(`Delete at most ${BULK_DELETE_MAX} users at a time.`);
+    }
+
+    const users = await prisma.user.findMany({
+      where: { id: { in: userIds } },
+      select: {
+        id: true,
+        role: true,
+        subscription: {
+          select: {
+            billingProvider: true,
+            status: true,
+            stripeSubscriptionId: true,
+          },
+        },
+        _count: {
+          select: {
+            forms: true,
+          },
+        },
+      },
+    });
+
+    const deletableIds = users
+      .filter(
+        (user) =>
+          user.id !== admin.id &&
+          user.role !== UserRole.SUPER_ADMIN &&
+          user._count.forms === 0 &&
+          !(
+            user.subscription?.billingProvider === "stripe" &&
+            user.subscription.stripeSubscriptionId &&
+            isActiveStripeStatus(user.subscription.status)
+          ),
+      )
+      .map((user) => user.id);
+
+    if (deletableIds.length > 0) {
+      const result = await prisma.user.deleteMany({
+        where: { id: { in: deletableIds } },
+      });
+      deletedCount = result.count;
+    }
+
+    skippedCount = userIds.length - deletedCount;
+    console.info("[formos:admin] Bulk user delete.", {
+      adminId: admin.id,
+      requested: userIds.length,
+      deleted: deletedCount,
+      skipped: skippedCount,
+    });
+  } catch (error) {
+    redirectWith(
+      "error",
+      error instanceof Error ? error.message : "Unable to delete users.",
+    );
+  }
+
+  revalidatePath(ADMIN_USERS_PATH);
+  redirectWith(
+    "success",
+    skippedCount > 0
+      ? `Deleted ${deletedCount} users. Skipped ${skippedCount} (Super Admins, your own account, users with forms or active billing).`
+      : `Deleted ${deletedCount} users.`,
+  );
+}
