@@ -163,8 +163,11 @@ payloads can't execute.
    ```
    If Cloudflare sits in front, block it there instead (Security → WAF → Tools → IP Access Rules),
    because Caddy only sees Cloudflare's IPs.
-3. Remove the junk accounts in the Supabase SQL editor. Run the SELECT, check every row, then run the
-   DELETE:
+3. Remove the junk accounts. **Easiest:** Admin → Users → **Show N suspicious signups**. Every
+   account with an invalid email or the scanner's name is listed and ticked. Then click **Delete
+   selected**. Super Admins, your own account, and users with forms or active billing are always
+   skipped. You can also tick any users by hand and bulk delete them (500 max per click).
+   Alternatively, in the Supabase SQL editor, run the SELECT, check every row, then run the DELETE:
 
 ```sql
 -- FormOS: junk signups from the Dec 2026 scanner attack.
