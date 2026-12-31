@@ -1,5 +1,6 @@
 "use server";
 
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { destroySession } from "@/lib/auth/session";
@@ -16,6 +17,14 @@ import {
 import { sendEmailVerificationEmail } from "@/lib/notifications/auth-token-notifications";
 import { AuthTokenType } from "@prisma/client";
 import { checkRateLimit, rateLimitKey } from "@/lib/security/rate-limit";
+import {
+  isSignupHoneypotFilled,
+  normalizeSignupEmail,
+  validateSignupName,
+} from "@/lib/auth/signup-validation";
+
+const SIGNUP_LIMIT_PER_IP = 5;
+const SIGNUP_WINDOW_MS = 60 * 60 * 1000;
 
 function normalizeEmail(email: string) {
   return email.trim().toLowerCase();
@@ -31,6 +40,15 @@ function errorRedirect(
     ...(extras ?? {}),
   });
   redirect(`${path}?${params.toString()}`);
+}
+
+function requestIp(headersList: Headers) {
+  const forwardedFor = headersList.get("x-forwarded-for");
+  if (forwardedFor) {
+    return forwardedFor.split(",")[0]?.trim() || "unknown";
+  }
+
+  return headersList.get("x-real-ip") || "unknown";
 }
 
 function safeTemplateParam(value: FormDataEntryValue | null) {
@@ -59,10 +77,13 @@ function isUniqueConstraintError(error: unknown) {
 }
 
 export async function signupAction(formData: FormData) {
-  const firstName = String(formData.get("firstName") ?? "").trim();
-  const lastName = String(formData.get("lastName") ?? "").trim();
+  const firstNameInput = validateSignupName(formData.get("firstName"));
+  const lastNameInput = validateSignupName(formData.get("lastName"));
+  const firstName = firstNameInput.name;
+  const lastName = lastNameInput.name;
   const name = [firstName, lastName].filter(Boolean).join(" ").trim();
-  const email = normalizeEmail(String(formData.get("email") ?? ""));
+  const rawEmail = String(formData.get("email") ?? "").trim();
+  const email = normalizeSignupEmail(rawEmail);
   const password = String(formData.get("password") ?? "");
   const template = safeTemplateParam(formData.get("template"));
   const plan = safePlanParam(formData.get("plan"));
@@ -72,12 +93,53 @@ export async function signupAction(formData: FormData) {
     ...(paidTrialPlan ? { plan: paidTrialPlan } : {}),
   };
 
-  if (!email || !password) {
+  const ip = requestIp(await headers());
+
+  if (isSignupHoneypotFilled(formData)) {
+    // Look like a normal signup so bots learn nothing; create nothing.
+    console.warn("[formos:security] Signup honeypot triggered.", { ip });
+    redirect(
+      `/login?${new URLSearchParams({
+        success: "Account created. Please check your email to verify your account.",
+      }).toString()}`,
+    );
+  }
+
+  const rateLimit = checkRateLimit({
+    key: rateLimitKey("signup", ip),
+    limit: SIGNUP_LIMIT_PER_IP,
+    windowMs: SIGNUP_WINDOW_MS,
+  });
+
+  if (!rateLimit.allowed) {
+    console.warn("[formos:security] Signup rate limit hit.", { ip });
+    errorRedirect(
+      "/signup",
+      `Too many signups from your network. Please try again in ${Math.ceil(rateLimit.retryAfterSeconds / 60)} minutes.`,
+      redirectParams,
+    );
+  }
+
+  if (!rawEmail || !password) {
     errorRedirect("/signup", "Email and password are required.", redirectParams);
   }
 
-  if (password.length < 8) {
-    errorRedirect("/signup", "Password must be at least 8 characters.", redirectParams);
+  if (!email) {
+    console.warn("[formos:security] Signup rejected: invalid email.", { ip });
+    errorRedirect("/signup", "Please enter a valid email address.", redirectParams);
+  }
+
+  if (!firstNameInput.ok || !lastNameInput.ok) {
+    console.warn("[formos:security] Signup rejected: invalid name.", { ip });
+    errorRedirect(
+      "/signup",
+      "Names can only contain letters, spaces and basic punctuation.",
+      redirectParams,
+    );
+  }
+
+  if (password.length < 8 || password.length > 200) {
+    errorRedirect("/signup", "Password must be 8 to 200 characters.", redirectParams);
   }
 
   try {

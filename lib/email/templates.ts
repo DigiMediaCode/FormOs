@@ -325,11 +325,14 @@ async function buildEmailTemplateVariables(
     settings.emailFooterText,
     baseVariables,
   );
+  // Values can come from public input (names, emails, form titles), so they
+  // are escaped wherever they land in HTML.
+  const htmlVariables = escapeHtmlValues(baseVariables);
   const emailHeaderHtml = settings.emailHeaderHtml
-    ? sanitizeEmailHtml(renderTemplateString(settings.emailHeaderHtml, baseVariables))
+    ? sanitizeEmailHtml(renderTemplateString(settings.emailHeaderHtml, htmlVariables))
     : textToEmailHtml(emailHeaderText);
   const emailFooterHtml = settings.emailFooterHtml
-    ? sanitizeEmailHtml(renderTemplateString(settings.emailFooterHtml, baseVariables))
+    ? sanitizeEmailHtml(renderTemplateString(settings.emailFooterHtml, htmlVariables))
     : textToEmailHtml(emailFooterText);
 
   return {
@@ -344,7 +347,8 @@ async function buildEmailTemplateVariables(
       emailFooter: emailFooterText,
     },
     html: {
-      ...baseVariables,
+      // Only the header and footer are HTML on purpose.
+      ...htmlVariables,
       emailHeader: emailHeaderHtml,
       emailFooter: emailFooterHtml,
     },
@@ -367,6 +371,17 @@ function escapeHtml(value: string) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+function escapeHtmlValues(
+  variables: Record<string, string | number | null | undefined>,
+) {
+  return Object.fromEntries(
+    Object.entries(variables).map(([key, value]) => [
+      key,
+      escapeHtml(String(value ?? "")),
+    ]),
+  );
 }
 
 function textToEmailHtml(value: string) {
