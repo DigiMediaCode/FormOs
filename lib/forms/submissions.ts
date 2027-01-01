@@ -1,5 +1,6 @@
 import "server-only";
 
+import { Prisma } from "@prisma/client";
 import { notFound } from "next/navigation";
 import {
   DISPLAY_ONLY_FIELD_TYPES,
@@ -352,14 +353,6 @@ function countSubmissionFiles(files: unknown) {
   );
 }
 
-function hasSubmissionSignature(signatures: unknown) {
-  if (!isRecord(signatures)) {
-    return false;
-  }
-
-  return Object.values(signatures).some(isValidImageDataUrl);
-}
-
 export function inferSubmitterIdentity(fields: FormBuilderField[], data: unknown) {
   if (!isRecord(data)) {
     return "Unknown submitter";
@@ -442,38 +435,70 @@ export async function getFormSubmissions(formId: string) {
     notFound();
   }
 
-  const submissions = await prisma.formSubmission.findMany({
-    where: {
-      formId,
-      ownerId: context.ownerId,
-    },
-    orderBy: {
-      createdAt: "desc",
-    },
-    select: {
-      id: true,
-      formVersion: true,
-      formSnapshot: true,
-      data: true,
-      signatures: true,
-      files: true,
-      officeData: true,
-      officeCompletedAt: true,
-      officeCompletedById: true,
-      status: true,
-      createdAt: true,
-    },
-  });
+  // The list only shows a preview per row, so it must not pull signature
+  // images, office data, or a form snapshot per row: those made this page the
+  // biggest source of database egress.
+  const where = {
+    formId,
+    ownerId: context.ownerId,
+  };
+  const [submissions, signedSubmissions] = await Promise.all([
+    prisma.formSubmission.findMany({
+      where,
+      orderBy: {
+        createdAt: "desc",
+      },
+      select: {
+        id: true,
+        formVersion: true,
+        data: true,
+        files: true,
+        status: true,
+        createdAt: true,
+      },
+    }),
+    // Unsigned submissions store {}; signed ones store validated images only.
+    prisma.formSubmission.findMany({
+      where: {
+        ...where,
+        NOT: [
+          { signatures: { equals: Prisma.AnyNull } },
+          { signatures: { equals: {} } },
+        ],
+      },
+      select: {
+        id: true,
+      },
+    }),
+  ]);
+  const signedIds = new Set(signedSubmissions.map((submission) => submission.id));
+  const versions = Array.from(
+    new Set(submissions.map((submission) => submission.formVersion)),
+  );
+  const snapshotRows = await Promise.all(
+    versions.map((formVersion) =>
+      prisma.formSubmission.findFirst({
+        where: { ...where, formVersion },
+        select: { formVersion: true, formSnapshot: true },
+      }),
+    ),
+  );
+  const snapshotsByVersion = new Map(
+    snapshotRows
+      .filter((row) => row !== null)
+      .map((row) => [row.formVersion, normalizeSnapshot(row.formSnapshot)]),
+  );
 
   return {
     form,
     submissions: submissions.map((submission) => {
-      const snapshot = normalizeSnapshot(submission.formSnapshot);
+      const snapshot =
+        snapshotsByVersion.get(submission.formVersion) ?? normalizeSnapshot(null);
       return {
         ...submission,
         snapshot,
         fileCount: countSubmissionFiles(submission.files),
-        hasSignature: hasSubmissionSignature(submission.signatures),
+        hasSignature: signedIds.has(submission.id),
         submitterIdentity: inferSubmitterIdentity(snapshot.fields, submission.data),
         preview: buildSubmissionPreview(snapshot.fields, submission.data),
       };
