@@ -3,6 +3,7 @@ import "server-only";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Prisma } from "@prisma/client";
+import { cache } from "react";
 import { prisma } from "@/lib/prisma";
 
 export type PlatformSettings = {
@@ -234,7 +235,9 @@ export function isSafePublicUrlOrPath(value: string) {
   }
 }
 
-export async function getPlatformSettings(): Promise<PlatformSettings> {
+// Called from the root layout, footer, metadata and many pages, so dedupe it to
+// one database read per request.
+export const getPlatformSettings = cache(async (): Promise<PlatformSettings> => {
   const rows = await prisma.platformSetting.findMany({
     where: {
       key: {
@@ -264,7 +267,7 @@ export async function getPlatformSettings(): Promise<PlatformSettings> {
   }
 
   return settings;
-}
+});
 
 export async function getPlatformSettingValue(key: PlatformSettingKey) {
   const settings = await getPlatformSettings();

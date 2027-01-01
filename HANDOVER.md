@@ -61,7 +61,7 @@ Manual re-run: GitHub → Actions → *Deploy to VPS* → **Run workflow**.
 | --- | --- | --- |
 | `docker build` (`Dockerfile`) | `npm ci`, `prisma generate`, `next build` | `DATABASE_URL`, `DIRECT_URL` as **build args** (sitemap and template pages prerender from the DB), `NEXT_PUBLIC_APP_URL` (inlined into the client bundle) |
 | Container start (`docker-entrypoint.sh`) | `prisma migrate deploy`, then `npm start` → `next start -p 3001` | Full `.env` via `env_file` |
-| Healthcheck | `fetch('http://127.0.0.1:3001/')` must return < 500 | — |
+| Healthcheck | `fetch('http://127.0.0.1:3001/api/health')` must return < 500. That route never touches the DB (it runs every 30s, so it must not cost Supabase egress). It proves the server is up, not that the DB is reachable | — |
 
 The DB URLs exist only in the throwaway build stage, not the final image.
 Changing `NEXT_PUBLIC_APP_URL` requires a **rebuild**, not just a restart.
@@ -195,6 +195,20 @@ SELECT * FROM junk_users ORDER BY "createdAt";
 DELETE FROM "User" WHERE id IN (SELECT id FROM junk_users);
 COMMIT;
 ```
+
+### Supabase egress over quota
+Supabase Free includes **5 GB egress per month**. Egress is every byte the database sends to the
+app, so it grows with page views. Known heavy paths and fixes (Jan 2027):
+- The submissions list used to load every signature image, office data and form snapshot for every
+  row: about 3.5 MB per view with 100 submissions. It now fetches only what the list shows
+  (`lib/forms/submissions.ts`).
+- The Docker healthcheck used to render the homepage every 30s. It now hits `/api/health`, which
+  makes no DB calls.
+- `getPlatformSettings()` is deduped to one query per request with React `cache()`.
+
+**Where to look:** Supabase → Organization → Usage → Egress. The daily chart shows whether a spike
+lines up with an event, and you can filter by project. Watch for new queries without a `select` that
+pull `formSnapshot`, `signatures` or `data` for many rows, or without a `take`.
 
 ### Look at the running app (SSH)
 ```bash
